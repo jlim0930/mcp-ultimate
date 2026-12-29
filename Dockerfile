@@ -5,9 +5,15 @@ WORKDIR /app
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \
+# libatomic1 + git are apt-installed BEFORE the playwright CLI runs: the node
+# driver bundled with recent playwright releases needs libatomic.so.1, which
+# python:3.12-slim doesn't ship -- and `playwright install --with-deps` can't
+# bootstrap it because the CLI (driver/node) won't even start without it.
+# git is needed by the git skill at runtime.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 git \
+    && pip install --no-cache-dir -r requirements.txt \
     && playwright install --with-deps --only-shell chromium \
-    && apt-get install -y --no-install-recommends git \
     && chmod -R a+rX /ms-playwright \
     && rm -rf /var/lib/apt/lists/*
 

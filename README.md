@@ -374,7 +374,7 @@ Or, for Streamable HTTP instead:
 
 `lifecycle: "eager"` connects on startup; use `"lazy"` if you'd rather start
 it on demand with `/mcp:start`. Restart Pi (or reload its MCP config) and its
-58 tools should appear alongside your built-in `read`/`write`/`edit`/`bash`.
+64 tools should appear alongside your built-in `read`/`write`/`edit`/`bash`.
 
 ### Hermes Agent
 
@@ -419,7 +419,7 @@ hermes mcp test mcp_ultimate
 ```
 
 Hermes' docs recommend `tools.include: [...]` to whitelist a minimal tool
-set rather than exposing all 58 by default, especially since `run_command`
+set rather than exposing all 64 by default, especially since `run_command`
 has unrestricted shell access inside the container -- worth doing here if
 Hermes will be driving this server autonomously. You can also cut the
 exposed surface at the source with this server's own
@@ -454,7 +454,12 @@ check. `fast-hotels` is the more fragile of the two: it already needed a
 need another after some future release. `playwright` is unpinned but safe: the Dockerfile's `playwright
 install` step always downloads the browser build matching whatever version
 of the `playwright` *package* pip just resolved, in that same build step, so
-the two can't drift apart from each other even though neither is pinned.
+the two can't drift apart from each other even though neither is pinned. A
+second rebuild-time surprise followed the same pattern: a newer `playwright`
+release shipped a node driver that needs `libatomic.so.1`, absent from the
+slim base image -- and `playwright install --with-deps` can't bootstrap it
+because the CLI itself won't start without it. Fixed by apt-installing
+`libatomic1` (plus `git`) ahead of the `playwright` step in the Dockerfile.
 
 ## Known tradeoffs (read before relying on this in production)
 
