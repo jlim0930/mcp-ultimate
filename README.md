@@ -34,7 +34,7 @@ The container runs as a non-root user with no host filesystem mounts --
 `sandbox`'s shell/file tools are contained to the image and a single named
 Docker volume (`mcp_workspace`), not your host disk.
 
-## Skill catalog (58 tools)
+## Skill catalog (64 tools)
 
 Any skill can be turned off without touching code -- see
 [Enable/disable skills](#enabledisable-skills).
@@ -203,6 +203,18 @@ install ...`) don't survive a container rebuild; only `/workspace` persists.
 Zero new dependencies -- `sqlite3` is Python stdlib. Multiple named databases
 supported via the `database` param (default `"default"`), sanitized against
 path traversal.
+
+### Office documents
+| Tool | What it does |
+|---|---|
+| `excel_read(path, sheet, max_rows)` / `excel_write(path, rows, sheet, start_cell)` | Read/parse and write Excel files (`.xlsx`/`.xlsm`/`.xls`) in `/workspace`. Read with no `sheet` lists sheets + dimensions; with a sheet name/number dumps it as a pipe-separated table (formula cells show Excel's cached computed value when one exists). Write replaces the target sheet in place, keeps other sheets, and treats strings starting with `=` as formulas. |
+| `pdf_read(path, max_pages)` / `pdf_write(path, blocks)` | Extract PDF text page by page (`[page N]` markers), or build a new PDF from an ordered list of blocks: heading / paragraph / bullet / table / pagebreak. |
+| `word_read(path)` / `word_write(path, blocks)` | Read a `.docx` back as structured text (headings prefixed `#`, tables as pipe rows, document order), or write one from the same block schema `pdf_write` uses. |
+
+New dependencies: `openpyxl`, `xlrd` (legacy `.xls` only), `reportlab`,
+`python-docx` -- `pypdf` was already present for `read_pdf`. Office tools are
+read/write scoped to `/workspace` like the sandbox file tools; PDF/Word
+writing takes plain text (HTML-escaped), not markup.
 
 ### Content & knowledge
 | Tool | What it does |

@@ -38,3 +38,11 @@ playwright
 pypdf
 youtube-transcript-api
 qrcode
+
+# Office documents (skills/office.py): Excel read/write (openpyxl for
+# .xlsx/.xlsm, xlrd for legacy .xls), PDF creation (reportlab), Word
+# read/write (python-docx). pypdf above already covers PDF reading.
+openpyxl
+xlrd
+reportlab
+python-docx
