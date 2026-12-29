@@ -165,7 +165,8 @@ def excel_write(path: str, rows: list[list], sheet: str = "Sheet1",
     positions the block (default "A1"). Only .xlsx/.xlsm can be written.
     """
     from openpyxl import Workbook, load_workbook
-    from openpyxl.utils import coordinate_from_string, column_index_from_string, get_column_letter
+    from openpyxl.utils import get_column_letter
+    from openpyxl.utils.cell import coordinate_from_string, column_index_from_string
 
     try:
         p = _safe_path(path)
