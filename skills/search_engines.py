@@ -1,4 +1,5 @@
 import base64
+import re
 import urllib.parse
 
 import httpx
@@ -60,6 +61,19 @@ def _parse_bing_news_html(html: str, max_results: int) -> list[dict]:
             }
         )
     return results
+
+
+def _dedupe(results: list[dict], keys: tuple[str, ...]) -> list[dict]:
+    """Kayak's streamed result list occasionally contains exact duplicates
+    (same airline/price/times) -- collapse them before rendering."""
+    seen, out = set(), []
+    for r in results:
+        k = tuple(r.get(key) for key in keys)
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(r)
+    return out
 
 
 async def _fetch_html_http(url: str) -> str:
@@ -177,7 +191,7 @@ async def kayak_flight_search(from_airport: str, to_airport: str, departure_date
         await browser.close()
         await pw.stop()
 
-    return [r for r in raw if r["price"]]
+    return _dedupe([r for r in raw if r["price"]], ("price", "airline", "times"))
 
 
 async def kayak_hotel_search(destination: str, check_in: str, check_out: str, max_results: int = 5) -> list[dict]:
@@ -211,4 +225,54 @@ async def kayak_hotel_search(destination: str, check_in: str, check_out: str, ma
         await browser.close()
         await pw.stop()
 
-    return [r for r in raw if r["name"]]
+    return _dedupe([r for r in raw if r["name"]], ("name", "price"))
+
+
+async def kayak_car_search(location: str, pickup_date: str, dropoff_date: str, max_results: int = 5) -> list[dict]:
+    """Search Kayak car rental results (22 partners: Priceline, KAYAK,
+    Booking.com, Turo, AirportRentalCars, ...). Cards stream in like the
+    flights/hotels verticals; the top-level card class is another hashed
+    token (QYm5), so it carries the same deploy-fragility caveat. Per-card
+    data is pulled from innerText (name = first non-discount line, price =
+    first bare $ token, agency = line immediately before the price).
+    """
+    loc_path = urllib.parse.quote(location.replace(",", "").strip().replace(" ", "-"))
+    url = f"https://www.kayak.com/cars/{loc_path}/{pickup_date}/{dropoff_date}"
+    pw, browser, page = await _kayak_page_with_results(url, ".QYm5-mod-desktop")
+    try:
+        texts = await page.eval_on_selector_all(
+            ".QYm5-mod-desktop",
+            "(nodes, max) => nodes.slice(0, max).map(n => n.innerText)",
+            max_results * 3,
+        )
+    finally:
+        await browser.close()
+        await pw.stop()
+
+    out, seen = [], set()
+    for text in texts:
+        lines = [l.strip() for l in text.splitlines() if l.strip()]
+        if not lines:
+            continue
+        name = next((l for l in lines if not re.match(r"^\d+% off$", l)), "")
+        if not name:
+            continue
+        car_class = ""
+        if len(lines) > 1 and lines[1].startswith("or similar "):
+            car_class = lines[1][len("or similar "):]
+        price = agency = None
+        for i, l in enumerate(lines):
+            if re.match(r"^\$[\d,]+$", l):
+                price = l
+                agency = lines[i - 1] if i > 0 else None
+                break
+        if not price:
+            continue
+        key = (name, price)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"name": name, "car_class": car_class, "price": price, "agency": agency or ""})
+        if len(out) >= max_results:
+            break
+    return out

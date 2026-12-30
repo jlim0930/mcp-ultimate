@@ -1,5 +1,10 @@
+import re
 import time
 from urllib.parse import quote
+
+from playwright.async_api import async_playwright
+
+from skills.config import BROWSER_TIMEOUT_MS
 
 # fast-hotels hardcodes an outdated primp browser-impersonation string
 # ("chrome_126") that current primp releases reject with "Invalid
@@ -67,13 +72,82 @@ def _looks_degraded(result) -> bool:
     return bad > len(result.hotels) / 2
 
 
-def search_hotels(destination: str, check_in: str, check_out: str, adults: int = 2, rooms: int = 1) -> str:
+_BOOKING_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
+async def _booking_hotels(destination: str, check_in: str, check_out: str, adults: int, rooms: int, max_results: int = 5) -> list[dict]:
+    """Booking.com fallback engine. Booking serves an Akamai JS challenge to
+    plain HTTP clients (202 + challenge page), but headless Chromium passes
+    it and the result cards render -- confirmed live (21 property cards for
+    Austin). Cards without a price mean "no availability for these dates"
+    and are skipped. Returns [] on failure or no results.
+    """
+    url = _deep_links(destination, check_in, check_out, adults, rooms)["Booking.com"]
+    pw = browser = None
+    try:
+        pw = await async_playwright().start()
+        browser = await pw.chromium.launch()
+        page = await browser.new_page(user_agent=_BOOKING_UA)
+        await page.goto(url, wait_until="domcontentloaded", timeout=BROWSER_TIMEOUT_MS)
+        for _ in range(10):
+            if await page.locator('[data-testid="property-card"]').count() > 0:
+                break
+            await page.wait_for_timeout(1500)
+        raw = await page.eval_on_selector_all(
+            '[data-testid="property-card"]',
+            """(nodes, max) => nodes.slice(0, max).map(n => {
+                const t = n.querySelector('[data-testid="title"]');
+                const p = n.querySelector('[data-testid="price-and-discounted-price"]');
+                const r = n.querySelector('[data-testid="review-score"]');
+                const a = n.querySelector('a[href*="/hotel/"]');
+                return {
+                    name: t ? t.textContent.trim() : '',
+                    price: p ? p.textContent.trim() : '',
+                    rating: r ? r.textContent.trim() : '',
+                    url: a ? a.href : '',
+                };
+            })""",
+            max_results * 3,
+        )
+    except Exception:
+        return []
+    finally:
+        if browser:
+            await browser.close()
+        if pw:
+            await pw.stop()
+
+    out, seen = [], set()
+    for r in raw:
+        if not r["name"] or not r["price"] or r["name"] in seen:
+            continue
+        seen.add(r["name"])
+        score = label = count = ""
+        # raw text looks like "Scored 8.8 8.8Excellent 18 reviews" (the
+        # score appears twice, second run glued to the label) or
+        # "Scored 5.3 5.3Review score 688 reviews" (no label word).
+        m = re.match(r"Scored\s+([\d.]+)\s*[\d.]*\s*([A-Za-z][A-Za-z ]*?)\s*([\d,]+) reviews", r["rating"])
+        if m:
+            score, label, count = m.group(1), m.group(2).strip(), m.group(3)
+        out.append({"name": r["name"], "price": r["price"], "score": score, "label": label, "count": count, "url": r["url"]})
+        if len(out) >= max_results:
+            break
+    return out
+
+
+async def search_hotels(destination: str, check_in: str, check_out: str, adults: int = 2, rooms: int = 1) -> str:
     """Search for hotels and return real prices/ratings plus comparison links.
 
     Tries real Google Hotels data first (name, price, rating, amenities,
     direct booking URL) via the fast-hotels package -- same undocumented
-    internal-API approach fast-flights uses for Google Flights. Always also
-    lists deep links to Booking.com/Kayak/Expedia (prefilled) and
+    internal-API approach fast-flights uses for Google Flights. If Google
+    Hotels comes back degraded/unavailable (observed ~1 in 3 calls live),
+    falls back to Booking.com via headless Chromium (its Akamai challenge
+    needs JS, plain HTTP is blocked) so real prices are still returned.
+    Always also lists deep links to Booking.com/Kayak/Expedia (prefilled) and
     Priceline/Skyscanner (plain landing pages -- both block automated access,
     so there's no reliable prefilled URL for either) to compare further or
     book elsewhere.
@@ -82,6 +156,7 @@ def search_hotels(destination: str, check_in: str, check_out: str, adults: int =
     check_in/check_out: YYYY-MM-DD.
     """
     lines = []
+    google_ok = False
 
     try:
         hd = HotelData(checkin_date=check_in, checkout_date=check_out, location=destination)
@@ -94,6 +169,7 @@ def search_hotels(destination: str, check_in: str, check_out: str, adults: int =
                 time.sleep(1.5)
 
         if result.hotels and not _looks_degraded(result):
+            google_ok = True
             lines.append(f"Google Hotels results for {destination}, {check_in} -> {check_out}:")
             for i, h in enumerate(result.hotels, 1):
                 amenities = ", ".join(h.amenities[:5]) if h.amenities else ""
@@ -102,12 +178,27 @@ def search_hotels(destination: str, check_in: str, check_out: str, adults: int =
             lines.append(
                 f"Google Hotels: results for {destination} came back incomplete after 3 attempts "
                 "(this happens -- Google occasionally serves a response fast-hotels can't fully parse). "
-                "Using comparison links below instead."
+                "Falling back to Booking.com below."
             )
         else:
             lines.append(f"Google Hotels: no results for {destination}.")
     except Exception as e:
-        lines.append(f"Google Hotels: unavailable ({e})")
+        lines.append(f"Google Hotels: unavailable ({e}). Falling back to Booking.com below.")
+
+    if not google_ok:
+        try:
+            bh = await _booking_hotels(destination, check_in, check_out, adults, rooms)
+        except Exception as e:
+            bh = []
+            lines.append(f"Booking.com fallback also failed: {e}")
+        if bh:
+            lines.append(f"Booking.com prices for {destination}, {check_in} -> {check_out} ({adults} adults, {rooms} room(s)):")
+            for i, h in enumerate(bh, 1):
+                rating = f" -- {h['score']} {h['label']}" if h["score"] else ""
+                reviews = f" ({h['count']} reviews)" if h["count"] else ""
+                lines.append(f"{i}. {h['name']} -- {h['price']}/night{rating}{reviews}\n   {h['url']}")
+        elif not lines or "Booking.com fallback also failed" not in "\n".join(lines):
+            lines.append("Booking.com: no priced availability found either.")
 
     lines.append(f"\nMore options for {destination}, {check_in} -> {check_out} ({adults} adults, {rooms} room(s)):")
     for name, url in _deep_links(destination, check_in, check_out, adults, rooms).items():

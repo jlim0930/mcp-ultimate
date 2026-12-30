@@ -70,13 +70,13 @@ break if they change their markup -- the CSS selectors
 ### Travel
 | Tool | What it does | Notes |
 |---|---|---|
-| `search_flights(from_airport, to_airport, departure_date, return_date, ...)` | Real, current flight prices/schedules from Google Flights, ranked by price, plus Expedia/Skyscanner/Priceline comparison links | See "Travel sites: what's real vs. a link" below |
-| `search_hotels(destination, check_in, check_out, ...)` | Real Google Hotels prices/ratings/amenities, plus Booking.com/Kayak/Expedia/Priceline/Skyscanner comparison links | See below |
-| `search_car_rentals(location, pickup_date, dropoff_date)` | Kayak (confirmed) + Expedia (best-effort) + Priceline/Skyscanner (plain landing pages) + Google fallback | See below |
+| `search_flights(from_airport, to_airport, departure_date, return_date, ...)` | Real, current flight prices/schedules from Google Flights, ranked by price, plus Expedia/Skyscanner/Priceline comparison links. Optional filters: `max_stops`, `airlines` (CSV), `earliest/latest_departure_hour`, `exclude_basic_economy`. Round-trips get a bundled combined-fare query (with a vs-two-one-ways saving note) + per-leg results | See "Travel sites: what's real vs. a link" below |
+| `search_hotels(destination, check_in, check_out, ...)` | Real Google Hotels prices/ratings/amenities; Booking.com fallback (headless Chromium, real prices) when Google Hotels degrades; plus comparison links | See below |
+| `search_car_rentals(location, pickup_date, dropoff_date, max_results)` | Real Kayak prices (22 partners: Priceline, KAYAK, Booking.com, Turo, ...) + comparison links; links-only fallback if Kayak doesn't load | Slower (~10-20s) than the old links-only version |
 | `search_packages(origin_airport, destination, check_in, check_out, adults)` | Expedia (confirmed official format) + Priceline (plain landing page) flight+hotel package links | Google Travel and Skyscanner don't have a packages product |
 | `search_flights_kayak(from_airport, to_airport, departure_date, max_results)` | Real Kayak flight prices/airlines/times, as a cross-check against `search_flights`'s Google Flights data | One-way only. Slower (~5-20s vs under a second) -- see below |
 | `search_hotels_kayak(destination, check_in, check_out, max_results)` | Real Kayak hotel prices/ratings, as a cross-check against `search_hotels`'s Google Hotels data | Same latency caveat as above |
-| `plan_trip(origin_airport, destination_airport, destination_city, departure_date, return_date, ...)` | One combined itinerary: flights + weather + attractions | Composes `search_flights` + `get_weather` + `web_search` -- no new data source |
+| `plan_trip(origin_airport, destination_airport, destination_city, departure_date, return_date, ...)` | One combined itinerary: flights + hotels (round trips only) + weather + attractions | Composes `search_flights` + `search_hotels` + `get_weather` + `web_search` -- no new data source |
 
 #### Travel sites: what's real vs. a link
 
@@ -130,6 +130,27 @@ history for the full investigation). Results varied sharply by site:
   field sometimes shows the booking agency Kayak routes through (e.g.
   "Priceline") rather than the operating carrier -- that's Kayak's own
   display choice as a metasearch site, not a parsing bug.
+- **2026-12-30 travel upgrade batch** (all live-tested):
+  - `search_flights` round-trips now run a **bundled round-trip query**
+    (`create_query(trip="round-trip")`) in addition to the two independent
+    legs -- Google's combined-fare price typically beats two one-ways, and
+    the output states the saving explicitly. Each leg query retries up to
+    3x: live testing showed Google's protobuf response parser fails on
+    ~1 call in 4 for round-trip returns (transient -- a retry succeeds),
+    which previously failed the whole search.
+  - `search_hotels` falls back to **Booking.com via headless Chromium**
+    when Google Hotels comes back degraded/unavailable: Booking's Akamai
+    challenge is JS-only (plain HTTP gets a 202 challenge page), so a
+    browser is required -- but once rendered, its property cards parse
+    cleanly (`data-testid` attributes, stable unlike Kayak's hashes).
+    Cards without a price mean no availability for those dates and are
+    skipped.
+  - `search_car_rentals` now returns **real Kayak prices** (22 partners)
+    instead of links-only: the car vertical streams the same way as
+    flights/hotels; cards are parsed from `innerText` (name/price/agency)
+    and deduped. Same hashed-class caveat (`.QYm5-*`).
+  - Kayak flights/hotels results are now **deduped** (live testing showed
+    the streamed list occasionally contains exact duplicate rows).
 - **TripAdvisor: blocked.** Tested live -- HTTP 403 with a CAPTCHA marker on
   a basic hotel listing page, same pattern as Expedia/Priceline just from a
   different vendor. Not pursued further for the same reason as those two.

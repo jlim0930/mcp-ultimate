@@ -1,4 +1,5 @@
 from skills.flights import search_flights
+from skills.hotels import search_hotels
 from skills.weather import get_weather
 from skills.web_search import web_search
 
@@ -11,7 +12,8 @@ async def plan_trip(
     return_date: str = "",
     adults: int = 1,
 ) -> str:
-    """Compose a trip summary: cheapest flights, destination weather, and top attractions.
+    """Compose a trip summary: cheapest flights, hotels (round trips only),
+    destination weather, and top attractions.
 
     origin_airport/destination_airport: IATA codes, used for the flight search.
     destination_city: place name used for the weather and attractions lookup, e.g. "Rome, Italy".
@@ -36,6 +38,15 @@ async def plan_trip(
         )
     except Exception as e:
         sections.append(f"error: {e}")
+
+    if return_date:
+        sections.append("\n--- Hotels ---")
+        try:
+            sections.append(
+                await search_hotels(destination_city, departure_date, return_date, adults=adults, rooms=1)
+            )
+        except Exception as e:
+            sections.append(f"error: {e}")
 
     sections.append("\n--- Weather at destination ---")
     try:
