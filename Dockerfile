@@ -9,9 +9,18 @@ COPY requirements.txt .
 # driver bundled with recent playwright releases needs libatomic.so.1, which
 # python:3.12-slim doesn't ship -- and `playwright install --with-deps` can't
 # bootstrap it because the CLI (driver/node) won't even start without it.
-# git is needed by the git skill at runtime.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libatomic1 git \
+# git is needed by the git skill at runtime; tesseract-ocr powers the OCR in
+# the images skill (image_read).
+# Mirror note: deb.debian.org's anycast node throttled to ~35KB/s during the
+# 2026-12-30 build (apt took 8+ min for 73 packages); ftp.debian.org pulled
+# at 33MB/s. Re-test before reverting:
+#   curl -o /dev/null -w '%{speed_download}\n' --max-time 10 \
+#     http://deb.debian.org/debian/dists/trixie/main/binary-amd64/Packages.gz
+RUN sed -i '/debian-security/!s|deb.debian.org|ftp.debian.org|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null \
+      || sed -i '/debian-security/!s|deb.debian.org|ftp.debian.org|g' /etc/apt/sources.list 2>/dev/null \
+      || true \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 git tesseract-ocr \
     && pip install --no-cache-dir -r requirements.txt \
     && playwright install --with-deps --only-shell chromium \
     && chmod -R a+rX /ms-playwright \

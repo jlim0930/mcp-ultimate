@@ -46,3 +46,10 @@ openpyxl
 xlrd
 reportlab
 python-docx
+
+# Images (skills/images.py): Pillow for metadata/conversion (already pulled
+# in transitively, listed explicitly here), pytesseract for OCR -- needs the
+# apt-installed tesseract binary (Dockerfile); image_read degrades gracefully
+# when either is missing.
+Pillow
+pytesseract

@@ -34,7 +34,7 @@ The container runs as a non-root user with no host filesystem mounts --
 `sandbox`'s shell/file tools are contained to the image and a single named
 Docker volume (`mcp_workspace`), not your host disk.
 
-## Skill catalog (64 tools)
+## Skill catalog (67 tools)
 
 Any skill can be turned off without touching code -- see
 [Enable/disable skills](#enabledisable-skills).
@@ -216,6 +216,17 @@ New dependencies: `openpyxl`, `xlrd` (legacy `.xls` only), `reportlab`,
 read/write scoped to `/workspace` like the sandbox file tools; PDF/Word
 writing takes plain text (HTML-escaped), not markup.
 
+### Images
+| Tool | What it does |
+|---|---|
+| `image_info(path)` | Format, pixel dimensions, color mode, frame count (animated), alpha channel, file size. |
+| `image_read(path, lang)` | OCR text extraction via tesseract (`lang` defaults to `eng`). Needs the apt-installed `tesseract` binary; returns an error string when OCR is unavailable. |
+| `image_convert(path, output_path, format, quality, max_width)` | Convert between png / jpeg / webp / bmp / gif / tiff (jpg/tif aliases). `format` inferred from the output extension when omitted; `quality` (1-100) for lossy formats; `max_width` downscales proportionally. Transparent → jpeg flattens onto white. |
+
+New dependencies: `Pillow` (already present transitively) and `pytesseract`
+plus the apt-installed `tesseract-ocr` binary for OCR. All scoped to
+`/workspace` like the other file tools.
+
 ### Content & knowledge
 | Tool | What it does |
 |---|---|
@@ -374,7 +385,7 @@ Or, for Streamable HTTP instead:
 
 `lifecycle: "eager"` connects on startup; use `"lazy"` if you'd rather start
 it on demand with `/mcp:start`. Restart Pi (or reload its MCP config) and its
-64 tools should appear alongside your built-in `read`/`write`/`edit`/`bash`.
+67 tools should appear alongside your built-in `read`/`write`/`edit`/`bash`.
 
 ### Hermes Agent
 
