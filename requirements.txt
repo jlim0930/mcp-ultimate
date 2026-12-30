@@ -59,6 +59,9 @@ pytesseract
 # CAPPED <1.2: duckdb 1.2+ wheels require a CPU with AVX2 and SIGILL on older
 # x86_64 hosts (confirmed on the .24 box's Sandy Bridge Xeon E5-2670); 1.1.x
 # runs on baseline x86_64. Drop the cap only after verifying the new host CPU.
+# Re-verified 2026-12-30: latest (2.x) AND the 2.0.x LTS series both still
+# SIGILL on .24 via plain PyPI wheels — the "auto-baseline build on non-AVX2
+# CPUs" applies to non-PyPI builds (e.g. Hardcharger/CLI), not `pip install`.
 duckdb<1.2
 
 # DNS (skills/netprobe.py): dnspython for dns_lookup. whois uses RDAP over
