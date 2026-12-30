@@ -222,29 +222,44 @@ def excel_write(path: str, rows: list[list], sheet: str = "Sheet1",
 
 # ------------------------------------------------------------------ pdf ----
 
-def pdf_read(path: str, max_pages: int | None = None) -> str:
-    """Extract text from a PDF in the sandbox workspace, page by page.
+async def pdf_read(path: str, max_pages: int | None = None) -> str:
+    """Extract text from a PDF, page by page. `path` is a workspace path or an http(s) URL.
 
     Output is prefixed with [page N] markers. `max_pages` (default: all)
     limits how many pages are read from the start. Scanned/image-only PDFs
     have no text layer and will come back empty.
     """
+    import io
+
     from pypdf import PdfReader
 
-    try:
-        p = _safe_path(path)
-    except ValueError as e:
-        return f"error: {e}"
-    if not p.is_file():
-        return f"error: no such file: {path}"
+    if path.startswith(("http://", "https://")):
+        import httpx
+
+        from skills.config import HTTP_TIMEOUT, random_headers
+        try:
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT * 2, follow_redirects=True) as client:
+                resp = await client.get(path, headers=random_headers())
+                resp.raise_for_status()
+        except Exception as e:
+            return f"error: could not fetch {path}: {e}"
+        data = resp.content
+    else:
+        try:
+            p = _safe_path(path)
+        except ValueError as e:
+            return f"error: {e}"
+        if not p.is_file():
+            return f"error: no such file: {path}"
+        data = p.read_bytes()
 
     try:
-        reader = PdfReader(str(p))
+        reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
             try:
                 reader.decrypt("")
             except Exception:
-                return f"error: {p.name} is encrypted (empty password failed)"
+                return f"error: {path} is encrypted (empty password failed)"
     except Exception as e:
         return f"error: cannot open pdf: {e}"
 

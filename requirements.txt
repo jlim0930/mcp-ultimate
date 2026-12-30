@@ -53,3 +53,14 @@ python-docx
 # when either is missing.
 Pillow
 pytesseract
+
+# Flat-file SQL (skills/datafiles.py): DuckDB reads CSV/Parquet/JSON in the
+# workspace directly -- no import step, type sniffed by extension.
+# CAPPED <1.2: duckdb 1.2+ wheels require a CPU with AVX2 and SIGILL on older
+# x86_64 hosts (confirmed on the .24 box's Sandy Bridge Xeon E5-2670); 1.1.x
+# runs on baseline x86_64. Drop the cap only after verifying the new host CPU.
+duckdb<1.2
+
+# DNS (skills/netprobe.py): dnspython for dns_lookup. whois uses RDAP over
+# HTTPS (rdap.org), so no whois binary is needed.
+dnspython

@@ -34,7 +34,7 @@ The container runs as a non-root user with no host filesystem mounts --
 `sandbox`'s shell/file tools are contained to the image and a single named
 Docker volume (`mcp_workspace`), not your host disk.
 
-## Skill catalog (67 tools)
+## Skill catalog (75 tools)
 
 Any skill can be turned off without touching code -- see
 [Enable/disable skills](#enabledisable-skills).
@@ -229,13 +229,15 @@ path traversal.
 | Tool | What it does |
 |---|---|
 | `excel_read(path, sheet, max_rows)` / `excel_write(path, rows, sheet, start_cell)` | Read/parse and write Excel files (`.xlsx`/`.xlsm`/`.xls`) in `/workspace`. Read with no `sheet` lists sheets + dimensions; with a sheet name/number dumps it as a pipe-separated table (formula cells show Excel's cached computed value when one exists). Write replaces the target sheet in place, keeps other sheets, and treats strings starting with `=` as formulas. |
-| `pdf_read(path, max_pages)` / `pdf_write(path, blocks)` | Extract PDF text page by page (`[page N]` markers), or build a new PDF from an ordered list of blocks: heading / paragraph / bullet / table / pagebreak. |
+| `pdf_read(path, max_pages)` / `pdf_write(path, blocks)` | Extract PDF text page by page (`[page N]` markers) -- `path` accepts a `/workspace` path **or an `http(s)` URL** (fetched into memory) -- or build a new PDF from an ordered list of blocks: heading / paragraph / bullet / table / pagebreak. |
 | `word_read(path)` / `word_write(path, blocks)` | Read a `.docx` back as structured text (headings prefixed `#`, tables as pipe rows, document order), or write one from the same block schema `pdf_write` uses. |
 
 New dependencies: `openpyxl`, `xlrd` (legacy `.xls` only), `reportlab`,
-`python-docx` -- `pypdf` was already present for `read_pdf`. Office tools are
-read/write scoped to `/workspace` like the sandbox file tools; PDF/Word
-writing takes plain text (HTML-escaped), not markup.
+`python-docx` -- `pypdf` was already present (content.py's `read_pdf`, which
+used it, was removed in favor of this tool: same pypdf extraction, plus the
+URL mode). Office tools are read/write scoped to `/workspace` like the
+sandbox file tools; PDF/Word writing takes plain text (HTML-escaped), not
+markup.
 
 ### Images
 | Tool | What it does |
@@ -248,10 +250,58 @@ New dependencies: `Pillow` (already present transitively) and `pytesseract`
 plus the apt-installed `tesseract-ocr` binary for OCR. All scoped to
 `/workspace` like the other file tools.
 
+### Image generation
+| Tool | What it does | Key needed? |
+|---|---|---|
+| `image_generate(prompt, output_path, model, size)` | Generate a raster image from a text prompt, saved in `/workspace`. | OpenRouter **or** Gemini |
+
+Tries **OpenRouter** first (any image model on their catalog, e.g.
+`google/gemini-2.5-flash-image`), then falls back to **Gemini**'s API directly
+(`gemini-2.5-flash-image`, v1beta `:generateImage`). With neither key set the
+tool returns a clear "add OPENROUTER_API_KEY or GEMINI_API_KEY to .env and
+rebuild" message instead of failing opaquely. Keys are read from the
+container env (`.env`), not the workspace.
+
+### Rendering
+| Tool | What it does |
+|---|---|
+| `render_page(source, format, full_page, output_path)` | Render a URL **or inline HTML** to PNG or PDF via headless Chromium (Playwright, already in the image). Output lands in `/workspace/render/` with a timestamped filename; the tool returns the saved path + dimensions/size. `full_page=True` captures the whole scrollable page; `format="pdf"` produces a paginated PDF of the rendered page. |
+
+### HTTP & network probes
+| Tool | What it does | Key needed? |
+|---|---|---|
+| `http_request(url, method, headers, json_body, form, params, timeout, max_chars)` | Generic HTTP client: any method, custom headers, JSON/form bodies, query params. Returns status + headers + body (truncated at `max_chars`, default 8000). | No |
+| `dns_lookup(domain, record)` | DNS A/AAAA/CNAME/MX/NS/TXT/SOA/CAA records via `dnspython`. | No |
+| `whois(domain)` | Domain registration details via **RDAP** (`rdap.org` bootstrap -- no whois binary needed): registrar, creation/expiry dates, nameservers, status. | No |
+| `http_status(url)` | One-shot URL health check: status code, response time, redirects followed, TLS cert expiry (when HTTPS). | No |
+
+### Grafana
+| Tool | What it does | Key needed? |
+|---|---|---|
+| `promql_query(expr, range_minutes, step_seconds, max_series, max_points)` | Run a PromQL query against your Grafana's Prometheus datasource -- instant (`range_minutes=0`) or range. Series come back label-keyed with timestamps + values. | `GRAFANA_TOKEN` |
+| `grafana_request(path, method, params, json_body)` | Raw authenticated Grafana REST API call (e.g. `/api/health`, `/api/search?query=...`, `/api/dashboards/uid/<uid>`). | `GRAFANA_TOKEN` |
+
+Both need `GRAFANA_URL` + `GRAFANA_TOKEN` (a service-account token) in
+`.env` -- see `env.example`. Implementation notes worth knowing: queries go
+through Grafana's **`POST /api/ds/query`** endpoint (the per-datasource
+proxy path `/api/datasources/proxy/<uid>/api/v1/query` 404s on this Grafana
+version), and the Prometheus datasource uid is discovered at call time via
+`GET /api/datasources` (it's a custom uid, not always `prometheus`).
+
+### Data files
+| Tool | What it does |
+|---|---|
+| `sql_on_files(sql, max_rows)` | Run DuckDB SQL directly over CSV/Parquet/JSON files in `/workspace` -- no import step. Reference files by workspace-relative path (`SELECT * FROM 'sales.csv'`) or glob (`'data/*.parquet'`); empty SQL lists the workspace top level. | 
+
+Complements `db_query`/`db_execute` (SQLite) for flat-file analysis.
+Dependency note: `duckdb` is pinned **`<1.2`** on purpose -- 1.2+ wheels
+require a CPU with AVX2 and SIGILL on older x86_64 hosts (confirmed on a
+Sandy Bridge Xeon); 1.1.x runs on baseline x86_64. Drop the cap only after
+verifying the target CPU.
+
 ### Content & knowledge
 | Tool | What it does |
 |---|---|
-| `read_pdf(source, max_chars)` | Extract text from a PDF -- `source` can be a URL or a path in `/workspace`. Pure-Python (`pypdf`), fully offline once the bytes are in hand. |
 | `get_youtube_transcript(video, max_chars)` | Get a YouTube video's transcript. Accepts a full URL or a bare video ID. |
 | `wikipedia_lookup(query, sentences)` | Short authoritative summary + article URL via Wikipedia's official API. |
 | `kb_index(url, name)` / `kb_search(query, name, max_results)` | Fetch a page (via `fetch_url`) and index it into a local SQLite FTS5 knowledge base; search it later (BM25-ranked) instead of re-fetching or re-pasting the same large page repeatedly. Zero new dependencies (`sqlite3` is stdlib). Multiple terms in a search are ANDed with no stemming -- "coroutine" won't match "coroutines"; prefer a few simple terms. |
@@ -406,7 +456,7 @@ Or, for Streamable HTTP instead:
 
 `lifecycle: "eager"` connects on startup; use `"lazy"` if you'd rather start
 it on demand with `/mcp:start`. Restart Pi (or reload its MCP config) and its
-67 tools should appear alongside your built-in `read`/`write`/`edit`/`bash`.
+75 tools should appear alongside your built-in `read`/`write`/`edit`/`bash`.
 
 ### Hermes Agent
 
