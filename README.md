@@ -48,13 +48,13 @@ Docker volume (`mcp_workspace`), not your host disk.
 
 ## Skill catalog
 
-At a glance (75 tools, 5 groups) -- jump straight to any group, or read on for the full per-tool tables:
+At a glance (77 tools, 5 groups) -- jump straight to any group, or read on for the full per-tool tables:
 
 | Group | Tools |
 |---|---|
 | **Find things on the web** | `web_search`, `search_news`, `fetch_url`, `browse`, `get_weather`, `get_time`, `convert_currency`, `get_crypto_price`, `search_flights`, `search_hotels`, `search_car_rentals`, `search_packages`, `search_flights_kayak`, `search_hotels_kayak`, `plan_trip` (15) |
 | **Code, files & databases** | `run_command`, `read_file`, `write_file`, `list_dir`, `delete_path`, `run_python`, `lint_python`, `format_python`, `git_clone`, `git_status`, `git_log`, `git_diff`, `git_pull`, `git_add`, `git_commit`, `git_branch`, `db_query`, `db_execute`, `db_list_tables`, `db_schema`, `sql_on_files` (21) |
-| **Office & content** | `excel_read`, `excel_write`, `pdf_read`, `pdf_write`, `word_read`, `word_write`, `get_youtube_transcript`, `wikipedia_lookup`, `kb_index`, `kb_search`, `image_info`, `image_read`, `image_convert`, `image_generate`, `render_page` (15) |
+| **Office & content** | `excel_read`, `excel_write`, `pdf_read`, `pdf_write`, `word_read`, `word_write`, `get_youtube_transcript`, `wikipedia_lookup`, `kb_index`, `kb_search`, `image_info`, `image_read`, `image_convert`, `image_generate`, `render_page`, `media_metadata_read`, `media_metadata_write` (17) |
 | **Infrastructure & ops** | `http_request`, `dns_lookup`, `whois`, `http_status`, `promql_query`, `grafana_request`, `ask_local_llm` (7) |
 | **Knowledge & utilities** | `remember`, `recall`, `list_memories`, `forget`, `kg_create_entities`, `kg_create_relations`, `kg_delete_relations`, `kg_add_observations`, `kg_delete_observations`, `kg_delete_entities`, `kg_read_graph`, `kg_search_nodes`, `kg_open_nodes`, `convert_units`, `zip_files`, `unzip_file`, `generate_qr_code` (17) |
 
@@ -164,6 +164,21 @@ markup.
 New dependencies: `Pillow` (already present transitively) and `pytesseract`
 plus the apt-installed `tesseract-ocr` binary for OCR. All scoped to
 `/workspace` like the other file tools.
+
+#### Media metadata
+| Tool | What it does |
+|---|---|
+| `media_metadata_read(path)` | Read metadata from a photo, video, or audio file. `path` is a `/workspace` path **or an `http(s)` URL** (downloaded to `workspace/media-in/`, 512 MB cap). Returns the full exiftool record -- EXIF/IPTC/XMP/GPS for photos; QuickTime/MP4, Matroska, ASF, ID3, ... tags for video/audio -- plus a `technical` section (mediainfo track list: codecs, bitrate, duration, resolution, fps) for video/audio files. |
+| `media_metadata_write(path, tags, remove, keep_backup)` | Write exiftool tag names (verbatim: `Artist`, `Description`, `Title`, `DateTimeOriginal`, `GPSLatitude`, ...) to a workspace photo/video/audio file; `remove` deletes tags. Tags the format can't store are reported under `not_applied` instead of failing the write; requested tags are read back after writing (`applied`). `keep_backup=True` keeps exiftool's `<file>_original` copy instead of overwriting in place. |
+
+Formats: JPEG, TIFF, PNG (eXIf), WEBP, HEIC/HEIF, RAW families (DNG/CR2/NEF/
+ARW/ORF/...), MP4, MOV, MKV, WebM, AVI, WMV, FLV, MP3, FLAC, OGG. Engine is
+the apt-installed `exiftool` (`libimage-exiftool-perl`) + `mediainfo` CLI --
+checked lazily, so a missing binary disables only these two tools (same
+pattern as tesseract for OCR). One wrinkle: exiftool *reads* Matroska tags
+but cannot *write* them (13.x), so MKV/WebM writes fall back to
+`mkvpropedit` (apt `mkvtoolnix`) for the info-element tags it supports
+(`Title`, `Date`).
 
 #### Image generation
 | Tool | What it does | Key needed? |
@@ -360,7 +375,7 @@ Or, for Streamable HTTP instead:
 
 `lifecycle: "eager"` connects on startup; use `"lazy"` if you'd rather start
 it on demand with `/mcp:start`. Restart Pi (or reload its MCP config) and its
-75 tools should appear alongside your built-in `read`/`write`/`edit`/`bash`.
+77 tools should appear alongside your built-in `read`/`write`/`edit`/`bash`.
 
 ### Hermes Agent
 
@@ -405,7 +420,7 @@ hermes mcp test mcp_ultimate
 ```
 
 Hermes' docs recommend `tools.include: [...]` to whitelist a minimal tool
-set rather than exposing all 75 by default, especially since `run_command`
+set rather than exposing all 77 by default, especially since `run_command`
 has unrestricted shell access inside the container -- worth doing here if
 Hermes will be driving this server autonomously. You can also cut the
 exposed surface at the source with this server's own
@@ -578,6 +593,11 @@ drift to bump manually. What that costs, learned the hard way:
   install` step always downloads the browser build matching whatever
   `playwright` *package* version pip just resolved, in that same build step
   -- the two can't drift apart even though neither is pinned.
+- **`exiftool` + `mediainfo` are apt-installed system packages** (media
+  skill): exiftool is pure Perl, mediainfo a small C++ library -- both
+  low-churn, version-agnostic for the tag read/write paths used here. They
+  are checked lazily via `shutil.which`, so a missing binary degrades only
+  `media_metadata_read`/`media_metadata_write` with a clear error.
 
 ## Known tradeoffs (read before relying on this in production)
 
